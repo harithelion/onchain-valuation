@@ -1,17 +1,19 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import ProtocolSearch from './components/ProtocolSearch'
 import ValuationCard from './components/ValuationCard'
 import CompsTable from './components/CompsTable'
 import { useProtocolData, getProtocolList } from './hooks/useProtocolData'
 
 const FEATURED = ['uniswap', 'aave', 'curve-dex', 'makerdao', 'lido', 'compound', 'gmx', 'hyperliquid']
-const MAX_COMPS = 10
+const MAX_COMPS = 6
 
 export default function App() {
   const [protocols, setProtocols] = useState([])
   const [listLoading, setListLoading] = useState(true)
   const [comps, setComps] = useState([])
+  const [compsLoading, setCompsLoading] = useState(false)
   const { data, loading, error, load } = useProtocolData()
+  const [loadComp, setLoadComp] = useState(null)
 
   useEffect(() => {
     getProtocolList()
@@ -20,26 +22,109 @@ export default function App() {
       .finally(() => setListLoading(false))
   }, [])
 
+  // When main protocol loads, find category peers and load them
+  useEffect(() => {
+    if (!data || !protocols.length) return
+
+    const peers = protocols
+      .filter(p =>
+        p.category === data.category &&
+        p.slug !== data.slug &&
+        p.tvl > 0
+      )
+      .sort((a, b) => b.tvl - a.tvl)
+      .slice(0, MAX_COMPS - 1)
+
+    if (peers.length === 0) return
+
+    setComps([])
+    setCompsLoading(true)
+
+    // Load each peer sequentially to avoid rate limits
+    let cancelled = false
+    async function loadPeers() {
+      const results = []
+      for (const peer of peers) {
+        if (cancelled) break
+        try {
+          await new Promise(resolve => setTimeout(resolve, 300))
+          const { fetchProtocol, fetchProtocolFees, fetchProtocolRevenue, fetchCoinMarket, searchCoinGecko, annualizeFromDaily } = await import('./api/defillama')
+          const { computeMultiples } = await import('./utils/format')
+
+          const [protocolData, feesData, revenueData] = await Promise.all([
+            fetchProtocol(peer.slug),
+            fetchProtocolFees(peer.slug),
+            fetchProtocolRevenue(peer.slug),
+          ])
+
+          const tvl = protocolData?.currentChainTvls
+            ? Object.values(protocolData.currentChainTvls).reduce((a, b) => a + b, 0)
+            : protocolData?.tvl || null
+
+          let annualFees = feesData?.totalDataChart?.length
+            ? annualizeFromDaily(feesData.totalDataChart)
+            : feesData?.total30d ? feesData.total30d * (365 / 30) : null
+
+          let annualRevenue = revenueData?.totalDataChart?.length
+            ? annualizeFromDaily(revenueData.totalDataChart)
+            : revenueData?.total30d ? revenueData.total30d * (365 / 30) : null
+
+          let marketCap = null, fdv = null, symbol = null, thumb = null
+          const geckoId = protocolData?.gecko_id || peer.gecko_id
+
+          if (geckoId) {
+            const coinData = await fetchCoinMarket(geckoId)
+            if (coinData) {
+              marketCap = coinData.market_data?.market_cap?.usd || null
+              fdv = coinData.market_data?.fully_diluted_valuation?.usd || null
+              symbol = coinData.symbol?.toUpperCase()
+              thumb = coinData.image?.small
+            }
+          } else {
+            const results = await searchCoinGecko(protocolData?.name || peer.slug)
+            if (results.length > 0) {
+              const coinData = await fetchCoinMarket(results[0].id)
+              if (coinData) {
+                marketCap = coinData.market_data?.market_cap?.usd || null
+                fdv = coinData.market_data?.fully_diluted_valuation?.usd || null
+                symbol = coinData.symbol?.toUpperCase()
+                thumb = coinData.image?.small
+              }
+            }
+          }
+
+          results.push({
+            name: protocolData?.name || peer.name,
+            symbol, thumb, slug: peer.slug,
+            category: peer.category,
+            tvl, marketCap, fdv,
+            annualFees, annualRevenue,
+            multiples: computeMultiples({ marketCap, fdv, tvl, annualFees, annualRevenue }),
+          })
+
+          if (!cancelled) setComps([...results])
+        } catch (e) {
+          console.warn('Failed to load comp:', peer.slug, e)
+        }
+      }
+      if (!cancelled) setCompsLoading(false)
+    }
+
+    loadPeers()
+    return () => { cancelled = true }
+  }, [data, protocols])
+
   function handleSelect(protocol) {
+    setComps([])
     load(protocol)
   }
-
-  function addToComps(d) {
-    if (!d) return
-    setComps(prev => {
-      if (prev.find(p => p.slug === d.slug)) return prev
-      if (prev.length >= MAX_COMPS) return [...prev.slice(1), d]
-      return [...prev, d]
-    })
-  }
-
-  useEffect(() => {
-    if (data) addToComps(data)
-  }, [data])
 
   function removeFromComps(slug) {
     setComps(prev => prev.filter(p => p.slug !== slug))
   }
+
+  // Combine main protocol + comps for the table
+  const tableData = data ? [data, ...comps] : comps
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
@@ -107,12 +192,19 @@ export default function App() {
 
         {data && !loading && <ValuationCard data={data} />}
 
-        {comps.length > 0 && (
-          <CompsTable
-            protocols={comps}
-            activeSlug={data?.slug}
-            onRemove={removeFromComps}
-          />
+        {tableData.length > 0 && (
+          <div style={{ marginTop: '12px' }}>
+            {compsLoading && (
+              <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginBottom: '8px', letterSpacing: '0.05em' }}>
+                Loading {data?.category} comparables...
+              </div>
+            )}
+            <CompsTable
+              protocols={tableData}
+              activeSlug={data?.slug}
+              onRemove={removeFromComps}
+            />
+          </div>
         )}
 
         {!data && !loading && comps.length === 0 && (
