@@ -1,13 +1,16 @@
 import { useState, useEffect } from 'react'
 import ProtocolSearch from './components/ProtocolSearch'
 import ValuationCard from './components/ValuationCard'
+import CompsTable from './components/CompsTable'
 import { useProtocolData, getProtocolList } from './hooks/useProtocolData'
 
 const FEATURED = ['uniswap', 'aave', 'curve-dex', 'makerdao', 'lido', 'compound', 'gmx', 'hyperliquid']
+const MAX_COMPS = 10
 
 export default function App() {
   const [protocols, setProtocols] = useState([])
   const [listLoading, setListLoading] = useState(true)
+  const [comps, setComps] = useState([])
   const { data, loading, error, load } = useProtocolData()
 
   useEffect(() => {
@@ -16,6 +19,27 @@ export default function App() {
       .catch(console.error)
       .finally(() => setListLoading(false))
   }, [])
+
+  function handleSelect(protocol) {
+    load(protocol)
+  }
+
+  function addToComps(d) {
+    if (!d) return
+    setComps(prev => {
+      if (prev.find(p => p.slug === d.slug)) return prev
+      if (prev.length >= MAX_COMPS) return [...prev.slice(1), d]
+      return [...prev, d]
+    })
+  }
+
+  useEffect(() => {
+    if (data) addToComps(data)
+  }, [data])
+
+  function removeFromComps(slug) {
+    setComps(prev => prev.filter(p => p.slug !== slug))
+  }
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
@@ -31,7 +55,7 @@ export default function App() {
         </a>
       </nav>
 
-      <main style={{ flex: 1, maxWidth: '780px', width: '100%', margin: '0 auto', padding: '48px 24px' }}>
+      <main style={{ flex: 1, maxWidth: '960px', width: '100%', margin: '0 auto', padding: '48px 24px' }}>
         <div style={{ marginBottom: '40px' }}>
           <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '36px', fontWeight: 800, lineHeight: 1.1, marginBottom: '12px', letterSpacing: '-0.02em' }}>
             Onchain Protocol<br />
@@ -44,7 +68,7 @@ export default function App() {
         </div>
 
         <div style={{ marginBottom: '32px' }}>
-          <ProtocolSearch protocols={protocols} onSelect={load} loading={listLoading} />
+          <ProtocolSearch protocols={protocols} onSelect={handleSelect} loading={listLoading} />
         </div>
 
         {!data && !loading && (
@@ -52,7 +76,7 @@ export default function App() {
             <div style={{ fontSize: '10px', letterSpacing: '0.15em', textTransform: 'uppercase', color: 'var(--text-tertiary)', marginBottom: '12px' }}>Quick Access</div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
               {protocols.filter(p => FEATURED.includes(p.slug)).map(p => (
-                <button key={p.slug} onClick={() => load(p)}
+                <button key={p.slug} onClick={() => handleSelect(p)}
                   style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: '3px', padding: '6px 14px', color: 'var(--text-secondary)', fontSize: '12px', cursor: 'pointer', transition: 'all 0.15s', fontFamily: 'var(--font-mono)', letterSpacing: '0.03em' }}
                   onMouseEnter={e => { e.target.style.borderColor = 'var(--accent)'; e.target.style.color = 'var(--accent)' }}
                   onMouseLeave={e => { e.target.style.borderColor = 'var(--border)'; e.target.style.color = 'var(--text-secondary)' }}>
@@ -83,7 +107,15 @@ export default function App() {
 
         {data && !loading && <ValuationCard data={data} />}
 
-        {!data && !loading && (
+        {comps.length > 0 && (
+          <CompsTable
+            protocols={comps}
+            activeSlug={data?.slug}
+            onRemove={removeFromComps}
+          />
+        )}
+
+        {!data && !loading && comps.length === 0 && (
           <div style={{ marginTop: '48px', padding: '20px 24px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '4px' }}>
             <div style={{ fontSize: '10px', letterSpacing: '0.15em', textTransform: 'uppercase', color: 'var(--text-tertiary)', marginBottom: '12px' }}>Methodology</div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
