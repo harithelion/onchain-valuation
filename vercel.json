@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/api/defillama/:path*", "destination": "/api/defillama" },
+    { "source": "/api/coingecko/:path*", "destination": "/api/coingecko" }
+  ]
+}
