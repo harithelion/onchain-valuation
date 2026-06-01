@@ -1,1 +1,12 @@
 node_modules/
+dist/
+.env
+.env.local
+.DS_Store
+EOF\
+cat > .gitignore << 'EOF'
+node_modules/
+dist/
+.env
+.env.local
+.DS_Store
